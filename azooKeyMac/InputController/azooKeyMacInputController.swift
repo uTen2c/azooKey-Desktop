@@ -12,6 +12,10 @@ class azooKeyMacInputController: IMKInputController, NSMenuItemValidation { // s
     // 有効中は以降の入力がローマ字変換されず .direct スタイルで preedit に追加される。
     // Enter/Space/確定時の inputState→.none 遷移で自動解除。
     private var capitalMixModeActive: Bool = false
+    // トリガー直後の composition 長 (英字区間より手前のかな部分の長さ)。
+    // backspace でこの長さまで戻ったら混ぜ書きモードを解除する。
+    // -1 はトリガー直後 (まだ未測定) を表すセンチネル。
+    private var capitalMixModeBaseLength: Int = -1
     var liveConversionEnabled: Bool {
         Config.LiveConversion().value
     }
@@ -302,6 +306,8 @@ class azooKeyMacInputController: IMKInputController, NSMenuItemValidation { // s
            Self.isCapitalShiftTrigger(event: event),
            self.canEnterCapitalMixMode() {
             self.capitalMixModeActive = true
+            // トリガー直後の composition 長は handleClientAction 後に計測する
+            self.capitalMixModeBaseLength = -1
         }
         // 混ぜ書きモード中は Space で確定する (候補プレビューを出さない)
         if self.capitalMixModeActive, case .space = userAction {
@@ -602,6 +608,19 @@ class azooKeyMacInputController: IMKInputController, NSMenuItemValidation { // s
         case .basedOnBackspace(let ifIsEmpty, let ifIsNotEmpty), .basedOnSubmitCandidate(let ifIsEmpty, let ifIsNotEmpty):
             self.inputState = self.segmentsManager.isEmpty ? ifIsEmpty : ifIsNotEmpty
             if self.inputState == .none {
+                self.capitalMixModeActive = false
+            }
+        }
+
+        // 混ぜ書きモード: トリガー直後なら基準長を測定、それ以降は backspace で
+        // 英字区間を消し切ったら解除する (.previewing/.selecting からの遷移で
+        // composition が一旦縮むケースに対応するため事後測定する)。
+        if self.capitalMixModeActive {
+            let currentLength = self.segmentsManager.convertTarget.count
+            if self.capitalMixModeBaseLength < 0 {
+                // トリガー直後: 現在の長さから英字 1 文字分を引いた値を基準長とする
+                self.capitalMixModeBaseLength = max(0, currentLength - 1)
+            } else if currentLength <= self.capitalMixModeBaseLength {
                 self.capitalMixModeActive = false
             }
         }
